@@ -18,8 +18,9 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 ///   MakerDAO's does. The treasury funds both reserves; every swap is atomic and users never
 ///   leave funds here, so the reserves belong to the protocol.
 /// - Rounding always favors the PSM: fees round up, the gem amount paid out rounds down.
-/// - Exposure limit: a daily cap on vUSD the PSM buys (vUSD -> gem), so a vUSD depeg elsewhere
-///   cannot drain the gem reserve in one go.
+/// - Exposure limit: a daily cap on the NET vUSD the PSM buys (vUSD sold to it minus vUSD bought
+///   from it), so a vUSD depeg elsewhere cannot drain the gem reserve in one go. Netting means
+///   round trips cannot use up the limit and block other users.
 /// - Each direction can be paused on its own: in a crisis, stop buying vUSD without blocking
 ///   people who want to buy it.
 contract VusdPsm is Ownable2Step, ReentrancyGuardTransient {
@@ -49,10 +50,10 @@ contract VusdPsm is Ownable2Step, ReentrancyGuardTransient {
     /// @notice May pause either direction (not unpause).
     address public guardian;
 
-    /// @notice Max vUSD the PSM buys (vUSD -> gem) per UTC day.
+    /// @notice Max net vUSD the PSM buys (vUSD -> gem, minus gem -> vUSD) per UTC day.
     uint256 public dailySellLimit;
-    /// @notice vUSD bought by the PSM so far in `currentDay`.
-    uint256 public soldToday;
+    /// @notice Net vUSD bought by the PSM so far in `currentDay` (never below zero).
+    uint256 public netSoldToday;
     uint256 public currentDay;
 
     event VusdBought(address indexed caller, address indexed to, uint256 gemIn, uint256 vusdOut, uint256 fee);
@@ -111,6 +112,12 @@ contract VusdPsm is Ownable2Step, ReentrancyGuardTransient {
         if (vusdOut < minVusdOut) revert SlippageExceeded(vusdOut, minVusdOut);
         if (VUSD.balanceOf(address(this)) < vusdOut) revert InsufficientReserve();
 
+        // Selling vUSD out of the PSM frees daily capacity (floored at zero).
+        uint256 sold = _netSoldToday();
+        currentDay = block.timestamp / 1 days;
+        // forge-lint: disable-next-line(block-timestamp)
+        netSoldToday = sold > vusdOut ? sold - vusdOut : 0;
+
         emit VusdBought(msg.sender, to, gemIn, vusdOut, fee);
         GEM.safeTransferFrom(msg.sender, address(this), gemIn);
         VUSD.safeTransfer(to, vusdOut);
@@ -127,12 +134,12 @@ contract VusdPsm is Ownable2Step, ReentrancyGuardTransient {
         if (gemOut < minGemOut) revert SlippageExceeded(gemOut, minGemOut);
         if (GEM.balanceOf(address(this)) < gemOut) revert InsufficientReserve();
 
-        uint256 sold = _soldToday();
-        // `sold` depends on the day bucket; see _soldToday().
+        uint256 sold = _netSoldToday();
+        // `sold` depends on the day bucket; see _netSoldToday().
         // forge-lint: disable-next-line(block-timestamp)
         if (sold + vusdIn > dailySellLimit) revert DailyLimitExceeded(_remaining(sold));
         currentDay = block.timestamp / 1 days;
-        soldToday = sold + vusdIn;
+        netSoldToday = sold + vusdIn;
 
         emit VusdSold(msg.sender, to, vusdIn, gemOut, fee);
         VUSD.safeTransferFrom(msg.sender, address(this), vusdIn);
@@ -158,9 +165,9 @@ contract VusdPsm is Ownable2Step, ReentrancyGuardTransient {
         // slither-disable-end divide-before-multiply
     }
 
-    /// @notice vUSD the PSM can still buy today.
+    /// @notice Net vUSD the PSM can still buy today.
     function sellCapacityToday() external view returns (uint256) {
-        return _remaining(_soldToday());
+        return _remaining(_netSoldToday());
     }
 
     /// @notice Reserves valued in vUSD units: vUSD balance + gem balance scaled to 18 decimals.
@@ -232,12 +239,12 @@ contract VusdPsm is Ownable2Step, ReentrancyGuardTransient {
         if (!isOwner && !guardianPausing) revert Unauthorized();
     }
 
-    /// @dev vUSD bought today; the counter resets when a new UTC day starts.
-    function _soldToday() private view returns (uint256) {
+    /// @dev Net vUSD bought today; the counter resets when a new UTC day starts.
+    function _netSoldToday() private view returns (uint256) {
         // Daily buckets: a few seconds of timestamp drift only shifts a limit window slightly.
         // slither-disable-start incorrect-equality
         // forge-lint: disable-next-line(block-timestamp)
-        return block.timestamp / 1 days == currentDay ? soldToday : 0;
+        return block.timestamp / 1 days == currentDay ? netSoldToday : 0;
         // slither-disable-end incorrect-equality
     }
 

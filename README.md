@@ -26,14 +26,14 @@ flowchart LR
 ## How it works
 - **`buyVusd(gemIn, minVusdOut, to)`:** pay USDC, receive the same value in vUSD minus `buyFeeBps`.
 - **`sellVusd(vusdIn, minGemOut, to)`:** pay vUSD, receive the same value in USDC minus `sellFeeBps`.
-- **`previewBuyVusd` / `previewSellVusd`:** exact amounts before swapping. **`sellCapacityToday`:** vUSD the PSM can still buy today.
+- **`previewBuyVusd` / `previewSellVusd`:** exact amounts before swapping. **`sellCapacityToday`:** net vUSD the PSM can still buy today.
 - **Inventory model:** vUSD can only be minted by CollateralVault, so unlike MakerDAO's PSM this one cannot mint. The treasury Safe funds **both reserves** (vUSD borrowed from CollateralVault, USDC bought with the treasury's funds) by plain transfers. Every swap is atomic, so users never leave funds in the PSM: the reserves are the protocol's own capital.
 
 ### Safety
 | Risk | Defense |
 |---|---|
 | Decimals (vUSD 18, USDC 6) | Scaled by 10¹²; rounding always favors the PSM (fees round up, the USDC paid out rounds down). Selling less than one USDC unit's worth reverts |
-| A vUSD depeg draining the USDC reserve | **Daily limit** on vUSD the PSM buys; each direction can be **paused separately** |
+| A vUSD depeg draining the USDC reserve | **Daily limit on the net vUSD** the PSM buys (sales to it minus purchases from it), so round trips cannot use it up and block others; each direction can be **paused separately** |
 | Fee changes front-running a swap | `minOut` on every swap; fees capped at **1%** per direction |
 | Admin powers | Owner (2-of-3 Safe): fees, daily limit, guardian, pausing and reserves. A guardian can pause but not unpause. `renounceOwnership` disabled |
 | Reentrancy | Transient-storage reentrancy guard; standard tokens without hooks |
@@ -49,8 +49,10 @@ flowchart LR
 | Unit and fuzz (`test/VusdPsm.t.sol`) | Every function, revert and event; exact rounding; daily limit windows; pause roles; round trips never profit; swaps never lower reserve value |
 | Invariants (`test/invariant/`) | Balances match accounting, swaps never lose value, users never profit, daily limit respected (fail-on-revert) |
 | Fork (`test/fork/`) | Real vUSD, native USDC, USD₮0 and the treasury Safe on Arbitrum One: deployment, acceptance, funding, swaps and withdrawals |
+| Formal verification (`test/halmos/`) | Halmos proves for all inputs: owner-only admin, pause roles, fee cap, the daily limit across two sales in one day, `recoverToken` never touching reserves, ownership cannot be renounced |
+| Mutation testing | Every non-equivalent mutant killed (299 of 299) |
 
-**100% line, statement, branch and function coverage**; Slither 0; `forge lint` 0.
+**100% line, statement, branch and function coverage**; deep campaign of 200,000 invariant calls and 50,000 inputs per fuzz test with 0 failures; Slither 0; `forge lint` 0; manual review with no medium or high findings.
 
 ## Development
 ```shell

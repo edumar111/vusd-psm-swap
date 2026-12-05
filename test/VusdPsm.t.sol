@@ -140,7 +140,7 @@ contract VusdPsmTest is Test {
         assertEq(out, 100e6);
         assertEq(usdc.balanceOf(bob), 100e6);
         assertEq(vusd.balanceOf(address(psm)), 1_100e18);
-        assertEq(psm.soldToday(), 100e18);
+        assertEq(psm.netSoldToday(), 100e18);
         assertEq(psm.sellCapacityToday(), LIMIT - 100e18);
     }
 
@@ -193,10 +193,45 @@ contract VusdPsmTest is Test {
         vm.stopPrank();
     }
 
-    function test_DailyLimit_BuyingDoesNotUseIt() public {
+    function test_DailyLimit_BuyingFreesCapacity() public {
+        usdc.mint(address(psm), 20_000e6);
+        vm.startPrank(alice);
+        psm.sellVusd(LIMIT, 0, alice); // limit used up
+        assertEq(psm.sellCapacityToday(), 0);
+        psm.buyVusd(300e6, 0, alice); // 300 vUSD leave the PSM
+        assertEq(psm.netSoldToday(), LIMIT - 300e18);
+        assertEq(psm.sellCapacityToday(), 300e18);
+        psm.sellVusd(300e18, 0, alice);
+        vm.stopPrank();
+    }
+
+    function test_DailyLimit_NetFlowNeverBelowZero() public {
         vm.prank(alice);
-        psm.buyVusd(500e6, 0, alice);
+        psm.buyVusd(500e6, 0, alice); // buying first leaves nothing to net against
+        assertEq(psm.netSoldToday(), 0);
         assertEq(psm.sellCapacityToday(), LIMIT);
+    }
+
+    /// @dev Griefing check: round trips (buy then sell) cannot use up the daily limit.
+    function test_DailyLimit_RoundTripsCannotExhaustIt() public {
+        vm.startPrank(alice);
+        for (uint256 i = 0; i < 30; i++) {
+            psm.sellVusd(500e18, 0, alice);
+            psm.buyVusd(500e6, 0, alice);
+        }
+        vm.stopPrank();
+        assertEq(psm.sellCapacityToday(), LIMIT);
+    }
+
+    function test_DailyLimit_BuyOnANewDayResetsTheCounter() public {
+        vm.prank(alice);
+        psm.sellVusd(400e18, 0, alice);
+        uint256 tomorrow = vm.getBlockTimestamp() + 1 days;
+        vm.warp(tomorrow);
+        vm.prank(alice);
+        psm.buyVusd(100e6, 0, alice);
+        assertEq(psm.netSoldToday(), 0); // yesterday's sales do not carry over
+        assertEq(psm.currentDay(), tomorrow / 1 days);
     }
 
     function test_DailyLimit_ZeroDisablesSelling() public {

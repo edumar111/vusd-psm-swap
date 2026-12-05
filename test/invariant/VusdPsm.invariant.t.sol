@@ -69,7 +69,7 @@ contract VusdPsmInvariantTest is Test {
 
     /// @notice The PSM never buys more vUSD in a day than the limit.
     function invariant_DailyLimitRespected() public view {
-        assertLe(psm.soldToday(), psm.dailySellLimit());
+        assertLe(psm.netSoldToday(), psm.dailySellLimit());
     }
 
     /// @notice Probe: the campaign actually swaps (guards against a handler that always skips).
