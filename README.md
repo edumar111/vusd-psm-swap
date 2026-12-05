@@ -1,0 +1,71 @@
+# vUSD PSM Swap
+
+[![CI](https://github.com/edumar111/vusd-psm-swap/actions/workflows/test.yml/badge.svg)](https://github.com/edumar111/vusd-psm-swap/actions/workflows/test.yml)
+
+A **Peg Stability Module (PSM)** for **vUSD**, the stablecoin of [CollateralVault](https://github.com/edumar111/collateralVault) on **Arbitrum One**: swap vUSD and USDC (or USD₮0) at **exactly 1:1** minus a small fee, from reserves provided by the protocol treasury. This is the mechanism MakerDAO uses to hold DAI at $1.
+
+> **Status: in development.** Not deployed yet. Unaudited.
+
+## Where it fits
+
+```mermaid
+flowchart LR
+    B[Borrower] -- "deposit ETH, borrow vUSD" --> CV[CollateralVault]
+    B -- "sellVusd: vUSD -> USDC 1:1" --> PSM[VusdPsm]
+    S[Staker] -- "buyVusd: USDC -> vUSD 1:1" --> PSM
+    S -- "stake vUSD" --> SV[svUSD staking vault]
+    T[Treasury Safe] -- "funds both reserves,<br/>sets fees and limits" --> PSM
+```
+
+| Project | Role |
+|---|---|
+| [CollateralVault](https://github.com/edumar111/collateralVault) | Borrow vUSD against ETH |
+| [vUSD Staking Vault](https://github.com/edumar111/vusd-staking-vault) | Stake vUSD (svUSD) and earn the interest borrowers pay |
+| **vUSD PSM Swap** (this repo) | Swap vUSD ↔ USDC at 1:1, closing the loop: borrowers get dollars, stakers get vUSD |
+
+## How it works
+- **`buyVusd(gemIn, minVusdOut, to)`:** pay USDC, receive the same value in vUSD minus `buyFeeBps`.
+- **`sellVusd(vusdIn, minGemOut, to)`:** pay vUSD, receive the same value in USDC minus `sellFeeBps`.
+- **`previewBuyVusd` / `previewSellVusd`:** exact amounts before swapping. **`sellCapacityToday`:** vUSD the PSM can still buy today.
+- **Inventory model:** vUSD can only be minted by CollateralVault, so unlike MakerDAO's PSM this one cannot mint. The treasury Safe funds **both reserves** (vUSD borrowed from CollateralVault, USDC bought with the treasury's funds) by plain transfers. Every swap is atomic, so users never leave funds in the PSM: the reserves are the protocol's own capital.
+
+### Safety
+| Risk | Defense |
+|---|---|
+| Decimals (vUSD 18, USDC 6) | Scaled by 10¹²; rounding always favors the PSM (fees round up, the USDC paid out rounds down). Selling less than one USDC unit's worth reverts |
+| A vUSD depeg draining the USDC reserve | **Daily limit** on vUSD the PSM buys; each direction can be **paused separately** |
+| Fee changes front-running a swap | `minOut` on every swap; fees capped at **1%** per direction |
+| Admin powers | Owner (2-of-3 Safe): fees, daily limit, guardian, pausing and reserves. A guardian can pause but not unpause. `renounceOwnership` disabled |
+| Reentrancy | Transient-storage reentrancy guard; standard tokens without hooks |
+
+### Known risks
+- **Centralized stablecoin:** Circle (USDC) or Tether (USD₮0) can freeze the PSM's reserves.
+- **Fixed price:** while its USDC lasts, the PSM pays 1 USDC per vUSD even if vUSD were worth less elsewhere. The daily limit bounds how fast that can happen.
+- **The vUSD reserve is debt:** the Safe borrows it from CollateralVault and must keep that position healthy.
+
+## Tests
+| Suite | Coverage |
+|---|---|
+| Unit and fuzz (`test/VusdPsm.t.sol`) | Every function, revert and event; exact rounding; daily limit windows; pause roles; round trips never profit; swaps never lower reserve value |
+| Invariants (`test/invariant/`) | Balances match accounting, swaps never lose value, users never profit, daily limit respected (fail-on-revert) |
+| Fork (`test/fork/`) | Real vUSD, native USDC, USD₮0 and the treasury Safe on Arbitrum One: deployment, acceptance, funding, swaps and withdrawals |
+
+**100% line, statement, branch and function coverage**; Slither 0; `forge lint` 0.
+
+## Development
+```shell
+git clone --recursive https://github.com/edumar111/vusd-psm-swap.git
+cd vusd-psm-swap
+forge build
+forge test                    # fork tests are skipped unless ARBITRUM_RPC_URL is set
+```
+
+### Deploy
+```shell
+GEM=USDC OWNER=<safe> DAILY_SELL_LIMIT=100 forge script script/Deploy.s.sol --rpc-url arbitrum \
+  --account deployer --sender <deployer> --broadcast --verify
+```
+`GEM` is `USDC` (default) or `USDT0`; `OWNER` gets a two-step transfer (an address without code is refused); `GUARDIAN` defaults to the deployer; fees start at 0. The script writes `deployments/<chainId>.json` with the real L2 block.
+
+## License
+MIT.
