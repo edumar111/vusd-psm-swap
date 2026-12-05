@@ -4,7 +4,18 @@
 
 A **Peg Stability Module (PSM)** for **vUSD**, the stablecoin of [CollateralVault](https://github.com/edumar111/collateralVault) on **Arbitrum One**: swap vUSD and USDC (or USD₮0) at **exactly 1:1** minus a small fee, from reserves provided by the protocol treasury. This is the mechanism MakerDAO uses to hold DAI at $1.
 
-> **Status: in development.** Not deployed yet. Unaudited.
+> **Unaudited demo.** Extensively tested (unit, fuzz, invariant, mutation and symbolic testing, plus fork tests against Arbitrum One) but not externally audited.
+
+## Deployment (Arbitrum One)
+
+| Contract | Address |
+|---|---|
+| **VusdPsm** | [`0xF217783704cB00D3689Ea815a5923c72dd9Dd0DC`](https://arbiscan.io/address/0xF217783704cB00D3689Ea815a5923c72dd9Dd0DC#code) |
+| vUSD | [`0xA07E235ed334e7ac3B1B1950496A6A45b68f780f`](https://arbiscan.io/address/0xA07E235ed334e7ac3B1B1950496A6A45b68f780f#code) |
+| USDC (native, the gem) | [`0xaf88d065e77c8cC2239327C5EDb3A432268e5831`](https://arbiscan.io/address/0xaf88d065e77c8cC2239327C5EDb3A432268e5831) |
+| **Owner** (2-of-3 Safe) | [`0x14aAD59c9451e179fbe1c9537655E6157424b051`](https://arbiscan.io/address/0x14aAD59c9451e179fbe1c9537655E6157424b051) |
+
+Verified on Arbiscan; the on-chain bytecode matches this repository's build. Ownership was transferred to the Safe in two steps and accepted. Initial settings: fees 0% both ways, daily limit 100 vUSD net, guardian = deployer (can only pause). Deployment record: [`deployments/42161.json`](deployments/42161.json) (L2 block 530,553,057). The reserves are funded by the Safe.
 
 ## Where it fits
 
